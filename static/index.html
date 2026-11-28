@@ -1,0 +1,595 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AI 3D Face Personalization Studio</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Segoe UI', system-ui, sans-serif; }
+    body { background: #0f172a; color: #e2e8f0; display: flex; height: 100vh; overflow: hidden; }
+    .sidebar {
+      width: 320px; background: #162032; padding: 22px; border-right: 1px solid #1e293b;
+      display: flex; flex-direction: column; gap: 14px; overflow-y: auto;
+    }
+    h1 { font-size: 1.25rem; color: #2dd4bf; margin-bottom: 4px; }
+    label { font-size: 0.85rem; color: #cbd5e1; display: block; margin-bottom: 5px; }
+    select, input[type="text"], textarea {
+      width: 100%; background: #0f172a; border: 1px solid #334155; color: #f8fafc;
+      padding: 9px 10px; border-radius: 6px; font-size: 0.9rem;
+    }
+    textarea { resize: vertical; min-height: 76px; }
+    .slider-group { display: flex; flex-direction: column; gap: 4px; }
+    .slider-header { display: flex; justify-content: space-between; font-size: 0.84rem; }
+    input[type="range"] { width: 100%; accent-color: #14b8a6; cursor: pointer; }
+    button {
+      background: #14b8a6; color: #042f2e; font-weight: 700; border: none;
+      padding: 12px; border-radius: 8px; cursor: pointer; font-size: 0.95rem;
+      transition: background 0.2s;
+    }
+    button:hover { background: #2dd4bf; }
+    button:disabled { opacity: 0.6; cursor: not-allowed; }
+    #status { font-size: 0.82rem; color: #2dd4bf; min-height: 18px; }
+    .main {
+      flex: 1; display: grid; grid-template-columns: 1fr; gap: 20px;
+      padding: 22px; align-items: start; overflow-y: auto;
+    }
+    .card {
+      background: #162032; border: 1px solid #1e293b; border-radius: 12px;
+      padding: 16px; display: flex; flex-direction: column; gap: 12px;
+    }
+    .card h2 { font-size: 0.95rem; color: #5eead4; font-weight: 600; }
+    #viewer-container {
+      width: 100%; height: calc(100vh - 175px); min-height: 360px; background: #090d16; border-radius: 8px;
+      position: relative; overflow: hidden;
+    }
+    video { display: none; }
+  </style>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+        "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div class="sidebar">
+    <h1>3D AI Face Studio</h1>
+
+    <div>
+      <label for="mood">Persona Mood</label>
+      <select id="mood">
+        <option value="friendly" selected>Friendly</option>
+        <option value="confident">Confident</option>
+        <option value="calm">Calm</option>
+        <option value="excited">Excited</option>
+      </select>
+    </div>
+
+    <div>
+      <label for="voice">Voice</label>
+      <input id="voice" type="text" value="en-IN-PrabhatNeural" />
+    </div>
+
+    <div>
+      <label for="text">Spoken Line</label>
+      <textarea id="text">Hello there! This is Abdul Azeez. Welcome to my portfolio.</textarea>
+    </div>
+
+    <div class="slider-group">
+      <div class="slider-header"><span>Jaw Width</span><span id="jaw_width_val">0.0</span></div>
+      <input id="jaw_width" type="range" min="-1" max="1" step="0.1" value="0.0" />
+    </div>
+
+    <div class="slider-group">
+      <div class="slider-header"><span>Cheek Fullness</span><span id="cheek_fullness_val">0.0</span></div>
+      <input id="cheek_fullness" type="range" min="-1" max="1" step="0.1" value="0.0" />
+    </div>
+
+    <div class="slider-group">
+      <div class="slider-header"><span>Brow Prominence</span><span id="brow_prominence_val">0.0</span></div>
+      <input id="brow_prominence" type="range" min="-1" max="1" step="0.1" value="0.0" />
+    </div>
+
+    <div class="slider-group">
+      <div class="slider-header"><span>Chin Length</span><span id="chin_length_val">0.0</span></div>
+      <input id="chin_length" type="range" min="-1" max="1" step="0.1" value="0.0" />
+    </div>
+
+    <button id="generateBtn">Generate 3D &amp; Speech</button>
+    <div id="status">Ready</div>
+  </div>
+
+  <div class="main">
+    <div class="card">
+      <h2>3D Talking Head (Drag to Orbit)</h2>
+      <div id="viewer-container"></div>
+      <button id="replayBtn" disabled>▶ Play speech</button>
+      <video id="speechVideo" playsinline></video>
+    </div>
+  </div>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+    import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+
+    const container = document.getElementById('viewer-container');
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x090d16);
+
+    const camera = new THREE.PerspectiveCamera(
+      38,
+      container.clientWidth / container.clientHeight,
+      0.05,
+      50
+    );
+    camera.position.set(0, 0, 2.35);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(container.clientWidth, container.clientHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    container.appendChild(renderer.domElement);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.07;
+
+    scene.add(new THREE.AmbientLight(0xffffff, 1.3));
+    const dirLight = new THREE.DirectionalLight(0xffffff, 0.7);
+    dirLight.position.set(1, 1.5, 2);
+    scene.add(dirLight);
+
+    const videoEl = document.getElementById('speechVideo');
+    let audioCtx = null;
+    let analyser = null;
+    let freqData = null;
+    let timeData = null;
+    let loudPeak = 0.06;
+    const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+
+    function ensureAudioAnalyser() {
+      if (audioCtx) {
+        if (audioCtx.state === 'suspended') audioCtx.resume();
+        return;
+      }
+      const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+      audioCtx = new AudioContextClass();
+      const source = audioCtx.createMediaElementSource(videoEl);
+      analyser = audioCtx.createAnalyser();
+      analyser.fftSize = 1024;
+      analyser.smoothingTimeConstant = 0.35;
+      source.connect(analyser);
+      analyser.connect(audioCtx.destination);
+      freqData = new Uint8Array(analyser.frequencyBinCount);
+      timeData = new Float32Array(analyser.fftSize);
+    }
+
+    videoEl.addEventListener('play', ensureAudioAnalyser);
+
+    const replayBtn = document.getElementById('replayBtn');
+    replayBtn.addEventListener('click', () => {
+      ensureAudioAnalyser();
+      if (videoEl.paused) videoEl.play().catch(() => {});
+      else videoEl.pause();
+    });
+    videoEl.addEventListener('loadeddata', () => { replayBtn.disabled = false; });
+    videoEl.addEventListener('play', () => { replayBtn.textContent = '❚❚ Pause'; });
+    videoEl.addEventListener('pause', () => { replayBtn.textContent = '▶ Play speech'; });
+
+    function listenToSpeech() {
+      if (!analyser || videoEl.paused || videoEl.ended) return { level: 0, shape: 0 };
+      analyser.getFloatTimeDomainData(timeData);
+      let sum = 0;
+      for (const v of timeData) sum += v * v;
+      const rms = Math.sqrt(sum / timeData.length);
+      loudPeak = Math.max(rms, loudPeak * 0.995, 0.06);
+      let level = clamp((rms / loudPeak - 0.08) / 0.85, 0, 1);
+
+      analyser.getByteFrequencyData(freqData);
+      const binHz = audioCtx.sampleRate / analyser.fftSize;
+      const band = (from, to) => {
+        const a = Math.floor(from / binHz);
+        const b = Math.min(freqData.length, Math.ceil(to / binHz));
+        let total = 0;
+        for (let i = a; i < b; i++) total += freqData[i];
+        return total / Math.max(b - a, 1);
+      };
+      const low = band(150, 700), mid = band(900, 2800), high = band(3500, 8000);
+      const shape = level > 0 ? clamp((mid - low * 0.7) / (low + mid + 1e-6) * 2.5, -1, 1) : 0;
+      if (high > low) level *= 0.5;
+      return { level: Math.pow(level, 1.2), shape };
+    }
+
+    const loader = new GLTFLoader();
+    const headGroup = new THREE.Group();
+    scene.add(headGroup);
+
+    let activeMesh = null;
+    let basePositions = null;
+    let faceRig = null;
+    let mouthInterior = null;
+    let skinMaterial = null;
+
+    const FACE_POINTS = 468;
+    const MOUTH_OPEN = 0.38;
+    const HEAD_MOTION = 1.0;
+    const UPPER_INNER = [191, 80, 81, 82, 13, 312, 311, 310, 415];
+    const LOWER_INNER = [95, 88, 178, 87, 14, 317, 402, 318, 324];
+    const CORNERS = [78, 308];
+    const EYES = [
+      { upper: [246, 161, 160, 159, 158, 157, 173], fold: [247, 30, 29, 27, 28, 56, 190],
+        lower: [33, 7, 163, 144, 145, 153, 154, 155, 133] },
+      { upper: [466, 388, 387, 386, 385, 384, 398], fold: [467, 260, 259, 257, 258, 286, 414],
+        lower: [263, 249, 390, 373, 374, 380, 381, 382, 362] },
+    ];
+    const BROWS = [70, 63, 105, 66, 107, 55, 65, 52, 53, 46, 300, 293, 334, 296, 336, 285, 295, 282, 283, 276];
+    const MOUTH_COLUMNS = [[78, 78], [191, 95], [80, 88], [81, 178], [82, 87], [13, 14],
+      [312, 317], [311, 402], [310, 318], [415, 324], [308, 308]];
+    const ROW_V = [1, 0.51, 0.49, 0.25, 0];
+
+    function buildFaceRig(pos) {
+      const count = pos.length / 3;
+      if (count < FACE_POINTS) return null;
+      const px = (i) => pos[i * 3];
+      const py = (i) => pos[i * 3 + 1];
+      const pz = (i) => pos[i * 3 + 2];
+
+      const midX = (px(61) + px(291)) / 2;
+      const halfW = Math.abs(px(291) - px(61)) / 2;
+      const lipY = (py(13) + py(14)) / 2;
+      const jawDepth = lipY - py(152);
+      const upperH = py(0) - py(13);
+      if (!(halfW > 0 && jawDepth > 0 && upperH > 0 && py(10) > py(1) && py(2) > py(13))) return null;
+
+      const curve = (ids, axis) => {
+        const pts = ids.map((i) => [px(i), pos[i * 3 + axis]]).sort((a, b) => a[0] - b[0]);
+        return (x) => {
+          if (x <= pts[0][0]) return pts[0][1];
+          for (let k = 1; k < pts.length; k++) {
+            const [x0, v0] = pts[k - 1];
+            const [x1, v1] = pts[k];
+            if (x <= x1) return v0 + (v1 - v0) * (x - x0) / Math.max(x1 - x0, 1e-6);
+          }
+          return pts[pts.length - 1][1];
+        };
+      };
+
+      const make = () => new Float32Array(count);
+      const lower = make(), upper = make(), stretch = make(), pucker = make();
+      const lid = make(), lidZ = make(), brow = make();
+      const lipLine = curve([...CORNERS, ...LOWER_INNER], 1);
+
+      for (let i = 0; i < FACE_POINTS; i++) {
+        const x = px(i);
+        const near = Math.exp(-(((x - midX) / (1.25 * halfW)) ** 2) - (((py(i) - lipY) / (1.3 * upperH)) ** 2));
+        stretch[i] = (x - midX) * near;
+        pucker[i] = near;
+        if (CORNERS.includes(i)) continue;
+        const h = py(i) - lipLine(x);
+        const isUpper = UPPER_INNER.includes(i) || (!LOWER_INNER.includes(i) && h > 0);
+        if (isUpper) {
+          const side = Math.max(0, 1 - ((x - midX) / halfW) ** 2);
+          const rise = UPPER_INNER.includes(i) ? 1 : Math.max(0, 1 - h / (1.6 * upperH));
+          upper[i] = side * rise;
+        } else {
+          const depth = Math.min(1, Math.max(0, -h / jawDepth));
+          const reach = halfW * (1 + 0.6 * depth);
+          const side = Math.max(0, 1 - ((x - midX) / reach) ** 2);
+          const t = Math.min(1, Math.max(0, (depth - 0.3) / 0.7));
+          lower[i] = side * (1 - 0.8 * t * t * (3 - 2 * t));
+        }
+      }
+
+      for (const eye of EYES) {
+        const lidLine = curve(eye.lower, 1);
+        const lidDepth = curve(eye.lower, 2);
+        eye.upper.forEach((u, k) => {
+          const drop = Math.min(0, lidLine(px(u)) - py(u));
+          lid[u] = drop * 0.95;
+          lidZ[u] = (lidDepth(px(u)) - pz(u)) * 0.95;
+          lid[eye.fold[k]] = drop * 0.4;
+        });
+      }
+      for (const i of BROWS) brow[i] = 0.07 * halfW;
+
+      return { lower, upper, stretch, pucker, lid, lidZ, brow, midX, halfW, upperH, open: halfW * MOUTH_OPEN };
+    }
+
+    function shapeMouthInterior(out, pos, rig) {
+      const rows = ROW_V.length;
+      MOUTH_COLUMNS.forEach(([u, l], c) => {
+        const side = Math.max(0, 1 - ((pos[u * 3] - rig.midX) / rig.halfW) ** 2);
+        const gap = Math.max(0, pos[u * 3 + 1] - pos[l * 3 + 1]);
+        const t = gap > 1e-6 ? Math.min(gap * 0.55, rig.upperH * 0.6 * side) / gap : 0;
+        [0, t, t, t + (1 - t) * 0.6, 1].forEach((f, r) => {
+          const o = (c * rows + r) * 3;
+          for (let a = 0; a < 3; a++) out[o + a] = pos[u * 3 + a] + (pos[l * 3 + a] - pos[u * 3 + a]) * f;
+          out[o + 2] -= 0.004;
+        });
+      });
+    }
+
+    function splitMouthInterior(geometry) {
+      const index = geometry.index;
+      if (!index) return false;
+      const inner = new Set([...CORNERS, ...UPPER_INNER, ...LOWER_INNER]);
+      const skin = [];
+      const mouth = [];
+      for (let i = 0; i < index.count; i += 3) {
+        const tri = [index.getX(i), index.getX(i + 1), index.getX(i + 2)];
+        (tri.every((v) => inner.has(v)) ? mouth : skin).push(...tri);
+      }
+      geometry.setIndex(skin.concat(mouth));
+      geometry.clearGroups();
+      geometry.addGroup(0, skin.length, 0);
+      geometry.addGroup(skin.length, mouth.length, 1);
+      return true;
+    }
+
+    const hiddenMaterial = new THREE.MeshBasicMaterial({ visible: false });
+    const NECK_PIVOT = 0.5;
+
+    function drawMouthPicture() {
+      const canvas = document.createElement('canvas');
+      canvas.width = 512;
+      canvas.height = 256;
+      const g = canvas.getContext('2d');
+      const fill = (gradient, stops, x, y, w, h) => {
+        stops.forEach(([at, colour]) => gradient.addColorStop(at, colour));
+        g.fillStyle = gradient;
+        g.fillRect(x, y, w, h);
+      };
+
+      fill(g.createLinearGradient(0, 0, 0, 128),
+        [[0, '#6e4f49'], [0.3, '#cdbbaa'], [0.55, '#eee4d4'], [0.85, '#e9ddcc'], [1, '#c9b8a8']], 0, 0, 512, 128);
+
+      for (const offset of [0, 0.088, 0.162, 0.228, 0.288, 0.343]) {
+        for (const x of new Set([256 - offset * 512, 256 + offset * 512])) {
+          fill(g.createLinearGradient(x - 4, 0, x + 4, 0),
+            [[0, 'rgba(110,80,70,0)'], [0.5, 'rgba(110,80,70,0.38)'], [1, 'rgba(110,80,70,0)']], x - 4, 18, 8, 110);
+          g.fillStyle = 'rgba(45,14,16,0.75)';
+          g.beginPath();
+          g.moveTo(x - 8, 128);
+          g.quadraticCurveTo(x, 106, x + 8, 128);
+          g.fill();
+        }
+      }
+
+      fill(g.createLinearGradient(0, 128, 0, 256), [[0, '#1d0709'], [0.5, '#2c0d0f'], [1, '#5a2224']], 0, 128, 512, 128);
+      fill(g.createRadialGradient(256, 262, 10, 256, 262, 150),
+        [[0, 'rgba(160,78,76,0.95)'], [0.6, 'rgba(130,56,58,0.6)'], [1, 'rgba(90,30,32,0)']], 0, 128, 512, 128);
+
+      fill(g.createLinearGradient(0, 0, 512, 0),
+        [[0, 'rgba(20,5,6,0.92)'], [0.2, 'rgba(20,5,6,0.45)'], [0.38, 'rgba(20,5,6,0)'],
+          [0.62, 'rgba(20,5,6,0)'], [0.8, 'rgba(20,5,6,0.45)'], [1, 'rgba(20,5,6,0.92)']], 0, 0, 512, 256);
+      return canvas;
+    }
+
+    let mouthTexture = null;
+
+    function createMouthInterior(pos) {
+      const rows = ROW_V.length;
+      const cols = MOUTH_COLUMNS.length;
+      const left = pos[CORNERS[0] * 3];
+      const width = Math.max(pos[CORNERS[1] * 3] - left, 1e-6);
+      const uvs = new Float32Array(cols * rows * 2);
+      const index = [];
+      for (let c = 0; c < cols; c++) {
+        const [top, bottom] = MOUTH_COLUMNS[c];
+        const u = ((pos[top * 3] + pos[bottom * 3]) / 2 - left) / width;
+        ROW_V.forEach((v, r) => uvs.set([u, v], (c * rows + r) * 2));
+        if (c === cols - 1) continue;
+        for (const [upperRow, lowerRow] of [[0, 1], [2, 3], [3, 4]]) {
+          const a = c * rows + upperRow, b = c * rows + lowerRow;
+          index.push(a, b, b + rows, a, b + rows, a + rows);
+        }
+      }
+      if (!mouthTexture) {
+        mouthTexture = new THREE.CanvasTexture(drawMouthPicture());
+        mouthTexture.colorSpace = THREE.SRGBColorSpace;
+      }
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(cols * rows * 3), 3));
+      geometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+      geometry.setIndex(index);
+      const mesh = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ map: mouthTexture, side: THREE.DoubleSide }));
+      mesh.frustumCulled = false;
+      mesh.visible = false;
+      return mesh;
+    }
+
+    function frameModel(model) {
+      const box = new THREE.Box3().setFromObject(model);
+      const size = box.getSize(new THREE.Vector3());
+      model.position.sub(box.getCenter(new THREE.Vector3()));
+      const tanHalf = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+      const distance = Math.max(size.y / 2 / tanHalf, size.x / 2 / (tanHalf * camera.aspect)) * 1.12 + size.z / 2;
+      camera.position.set(0, 0, distance);
+      controls.target.set(0, 0, 0);
+      controls.update();
+    }
+
+    function loadGlbModel(url) {
+      if (!url) return;
+      loader.load(
+        `${url}?t=${Date.now()}`,
+        (gltf) => {
+          while (headGroup.children.length > 0) {
+            headGroup.remove(headGroup.children[0]);
+          }
+          activeMesh = null;
+          basePositions = null;
+          faceRig = null;
+          mouthInterior = null;
+
+          gltf.scene.traverse((obj) => {
+            if (obj.isMesh && obj.geometry) {
+              if (obj.material) {
+                obj.material.side = THREE.DoubleSide;
+              }
+              const posAttr = obj.geometry.attributes.position;
+              if (posAttr && !activeMesh) {
+                activeMesh = obj;
+                basePositions = new Float32Array(posAttr.array);
+                faceRig = buildFaceRig(basePositions);
+                if (!faceRig) {
+                  statusEl.textContent = 'Face animation off: unexpected vertex order in the model';
+                } else if (splitMouthInterior(obj.geometry)) {
+                  skinMaterial = obj.material;
+                  obj.material = [skinMaterial, skinMaterial];
+                }
+                obj.frustumCulled = false;
+              }
+            }
+          });
+
+          if (Array.isArray(activeMesh?.material)) {
+            mouthInterior = createMouthInterior(basePositions);
+            activeMesh.add(mouthInterior);
+          }
+          frameModel(gltf.scene);
+          gltf.scene.position.y += NECK_PIVOT;
+          headGroup.position.y = -NECK_PIVOT;
+          headGroup.add(gltf.scene);
+        },
+        undefined,
+        (err) => console.error('GLB load error:', err)
+      );
+    }
+
+    const clock = new THREE.Clock();
+    const speech = { jaw: 0, shape: 0, energy: 0 };
+    const follow = (now, target, dt, rise, fall) =>
+      now + (target - now) * (1 - Math.exp(-dt / (target > now ? rise : fall)));
+
+    let nextBlink = 1.5;
+    let blinkStart = -1;
+    function blinkAmount(t) {
+      if (blinkStart < 0 && t > nextBlink) blinkStart = t;
+      if (blinkStart < 0) return 0;
+      const p = t - blinkStart;
+      if (p > 0.22) {
+        blinkStart = -1;
+        nextBlink = t + 2.2 + Math.random() * 3.5;
+        return 0;
+      }
+      return p < 0.08 ? p / 0.08 : Math.max(0, 1 - (p - 0.08) / 0.14);
+    }
+
+    function animate() {
+      requestAnimationFrame(animate);
+      const dt = Math.min(clock.getDelta(), 0.05);
+      const t = clock.elapsedTime;
+
+      const heard = listenToSpeech();
+      speech.jaw = follow(speech.jaw, heard.level, dt, 0.035, 0.075);
+      speech.shape = follow(speech.shape, heard.shape, dt, 0.08, 0.08);
+      speech.energy = follow(speech.energy, heard.level, dt, 0.18, 0.5);
+
+      if (activeMesh && basePositions && faceRig) {
+        const posAttr = activeMesh.geometry.attributes.position;
+        const arr = posAttr.array;
+        const rig = faceRig;
+        const blink = blinkAmount(t);
+        const amount = speech.jaw * rig.open;
+        const shape = speech.shape * speech.jaw;
+        const browUp = Math.max(0, speech.energy - 0.35);
+
+        for (let i = 0; i < rig.lower.length; i++) {
+          const x = i * 3, y = x + 1, z = x + 2;
+          arr[x] = basePositions[x] + rig.stretch[i] * shape * 0.12;
+          arr[y] = basePositions[y] - rig.lower[i] * amount * 0.82 + rig.upper[i] * amount * 0.18
+            + rig.lid[i] * blink + rig.brow[i] * browUp;
+          arr[z] = basePositions[z] - rig.lower[i] * amount * 0.2
+            + rig.pucker[i] * Math.max(0, -shape) * rig.halfW * 0.08 + rig.lidZ[i] * blink;
+        }
+        posAttr.needsUpdate = true;
+
+        if (mouthInterior) {
+          const open = speech.jaw > 0.04;
+          const inside = mouthInterior.geometry.attributes.position;
+          shapeMouthInterior(inside.array, arr, rig);
+          inside.needsUpdate = true;
+          mouthInterior.visible = open;
+          activeMesh.material[1] = open ? hiddenMaterial : skinMaterial;
+        }
+      }
+
+      headGroup.rotation.y = HEAD_MOTION * Math.sin(t * 0.7) * (0.012 + 0.014 * speech.energy);
+      headGroup.rotation.x = HEAD_MOTION * (Math.sin(t * 0.9 + 1) * 0.006 + speech.energy * 0.022);
+      headGroup.rotation.z = HEAD_MOTION * Math.sin(t * 0.5 + 2) * 0.007;
+
+      controls.update();
+      renderer.render(scene, camera);
+    }
+    animate();
+
+    window.addEventListener('resize', () => {
+      if (!container.clientWidth || !container.clientHeight) return;
+      camera.aspect = container.clientWidth / container.clientHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(container.clientWidth, container.clientHeight);
+    });
+
+    ['jaw_width', 'cheek_fullness', 'brow_prominence', 'chin_length'].forEach((id) => {
+      const el = document.getElementById(id);
+      const valEl = document.getElementById(`${id}_val`);
+      el.addEventListener('input', () => {
+        valEl.textContent = parseFloat(el.value).toFixed(1);
+      });
+    });
+
+    const generateBtn = document.getElementById('generateBtn');
+    const statusEl = document.getElementById('status');
+
+    async function generateAll() {
+      ensureAudioAnalyser();
+      generateBtn.disabled = true;
+      const t0 = performance.now();
+      statusEl.textContent = 'Generating 3D mesh & voice...';
+
+      const payload = {
+        mood: document.getElementById('mood').value,
+        voice: document.getElementById('voice').value,
+        text: document.getElementById('text').value,
+        jaw_width: parseFloat(document.getElementById('jaw_width').value),
+        cheek_fullness: parseFloat(document.getElementById('cheek_fullness').value),
+        brow_prominence: parseFloat(document.getElementById('brow_prominence').value),
+        chin_length: parseFloat(document.getElementById('chin_length').value),
+      };
+
+      try {
+        const res = await fetch('/api/render', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        if (!res.ok) throw new Error(`Server error ${res.status}`);
+        const data = await res.json();
+
+        const glbUrl = data.glb_url;
+        const mp4Url = data.video_url || data.mp4_url;
+
+        if (glbUrl) loadGlbModel(glbUrl);
+        if (mp4Url) {
+          videoEl.src = `${mp4Url}?t=${Date.now()}`;
+          videoEl.load();
+          videoEl.play().catch(() => {});
+        }
+
+        const sec = ((performance.now() - t0) / 1000).toFixed(2);
+        statusEl.textContent = `Done (${sec}s)${data.job_id ? ' — Job ' + data.job_id : ''}`;
+      } catch (err) {
+        statusEl.textContent = `Error: ${err.message}`;
+      } finally {
+        generateBtn.disabled = false;
+      }
+    }
+
+    generateBtn.addEventListener('click', generateAll);
+  </script>
+</body>
+</html>

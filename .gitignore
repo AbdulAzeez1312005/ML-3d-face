@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+animation_out/
+*.mp4
+*.glb
+debug_previews/
+*.pt
+*.task
